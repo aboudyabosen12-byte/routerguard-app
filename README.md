@@ -4,6 +4,12 @@
 
 **المطور:** عبده هانى — `01003454792`
 
+## ⬇️ تحميل ملف APK جاهز للأندرويد
+**[تحميل RouterGuard-Pro-v2.0.0-AbdoHany.apk (65.6 MB)](https://github.com/aboudyabosen12-byte/routerguard-app/raw/apk/RouterGuard-Pro-v2.0.0-AbdoHany.apk)**
+
+- يعمل على Android 7.0 فما فوق (نسخة شاملة Universal).
+- SHA-256: `443ac2cfee07cb8bb7e0d429964f08f70bd3bc80d91d36c61424cbe41d23f718`
+
 ---
 
 ## ✨ أبرز المزايا
