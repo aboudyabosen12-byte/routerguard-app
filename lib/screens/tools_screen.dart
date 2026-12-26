@@ -12,6 +12,7 @@ import '../services/speed_test_service.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/charts.dart';
+import 'router_webview_screen.dart';
 
 class ToolsScreen extends StatefulWidget {
   final AppState state;
@@ -214,7 +215,7 @@ class _ToolsScreenState extends State<ToolsScreen> {
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
                   ),
                   Text(
-                    '↓ ${state.totalDownMbps.toStringAsFixed(1)}  ↑ ${state.totalUpMbps.toStringAsFixed(1)} Mbps',
+                    '↓ ${(state.routerConfig.liveMode ? state.phoneDownMbps : state.totalDownMbps).toStringAsFixed(1)}  ↑ ${(state.routerConfig.liveMode ? state.phoneUpMbps : state.totalUpMbps).toStringAsFixed(1)} Mbps',
                     style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
@@ -625,6 +626,22 @@ class _ToolsScreenState extends State<ToolsScreen> {
               'أقصى سرعة رفع: ${ls.maxUpMbps} Mbps • أخطاء CRC: ${ls.crcErrors}',
         ),
         const SizedBox(height: 14),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => RouterWebViewScreen(
+                  config: widget.state.routerConfig,
+                  state: widget.state,
+                ),
+              ),
+            ),
+            icon: const Icon(Icons.router_rounded, size: 19),
+            label: const Text('سحب قراءات الخط تلقائياً من صفحة الراوتر'),
+          ),
+        ),
+        const SizedBox(height: 8),
         Row(
           children: [
             Expanded(

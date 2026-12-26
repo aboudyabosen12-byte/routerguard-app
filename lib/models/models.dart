@@ -144,6 +144,7 @@ class NetworkDevice {
   final DeviceCategory category;
   final bool isOnline;
   final bool isBlocked;
+  final bool appliedOnRouter; // true only when confirmed enforced on router
   final bool isTrusted;
   final bool isImportant;
   final bool isIntruder;
@@ -169,6 +170,7 @@ class NetworkDevice {
     required this.category,
     this.isOnline = true,
     this.isBlocked = false,
+    this.appliedOnRouter = false,
     this.isTrusted = true,
     this.isImportant = false,
     this.isIntruder = false,
@@ -202,6 +204,7 @@ class NetworkDevice {
     DeviceCategory? category,
     bool? isOnline,
     bool? isBlocked,
+    bool? appliedOnRouter,
     bool? isTrusted,
     bool? isImportant,
     bool? isIntruder,
@@ -227,6 +230,7 @@ class NetworkDevice {
         category: category ?? this.category,
         isOnline: isOnline ?? this.isOnline,
         isBlocked: isBlocked ?? this.isBlocked,
+        appliedOnRouter: appliedOnRouter ?? this.appliedOnRouter,
         isTrusted: isTrusted ?? this.isTrusted,
         isImportant: isImportant ?? this.isImportant,
         isIntruder: isIntruder ?? this.isIntruder,
@@ -257,6 +261,7 @@ class NetworkDevice {
         'category': category.name,
         'isOnline': isOnline,
         'isBlocked': isBlocked,
+        'appliedOnRouter': appliedOnRouter,
         'isTrusted': isTrusted,
         'isImportant': isImportant,
         'isIntruder': isIntruder,
@@ -286,6 +291,7 @@ class NetworkDevice {
         ),
         isOnline: j['isOnline'] as bool? ?? true,
         isBlocked: j['isBlocked'] as bool? ?? false,
+        appliedOnRouter: j['appliedOnRouter'] as bool? ?? false,
         isTrusted: j['isTrusted'] as bool? ?? true,
         isImportant: j['isImportant'] as bool? ?? false,
         isIntruder: j['isIntruder'] as bool? ?? false,
@@ -674,6 +680,8 @@ enum RouterBrand {
   huawei,
   zte,
   tplink,
+  openwrt,
+  mikrotik,
   generic;
 
   String get labelAr {
@@ -684,8 +692,12 @@ enum RouterBrand {
         return 'ZTE (H188A / H168N / F670L)';
       case RouterBrand.tplink:
         return 'TP-Link (Archer / TD-W)';
+      case RouterBrand.openwrt:
+        return 'OpenWrt (ubus / LuCI — تحكم مباشر)';
+      case RouterBrand.mikrotik:
+        return 'MikroTik (RouterOS REST — تحكم مباشر)';
       case RouterBrand.generic:
-        return 'عام / OpenWrt / موديل آخر';
+        return 'عام / موديل آخر';
     }
   }
 
@@ -697,10 +709,34 @@ enum RouterBrand {
         return 'ZTE';
       case RouterBrand.tplink:
         return 'TP-Link';
+      case RouterBrand.openwrt:
+        return 'OpenWrt';
+      case RouterBrand.mikrotik:
+        return 'MikroTik';
       case RouterBrand.generic:
         return 'عام';
     }
   }
+
+  String get macFilterPathAr {
+    switch (this) {
+      case RouterBrand.huawei:
+        return 'Internet / Home Network → WLAN Access → WLAN Filtering (Blacklist) → أضف الـ MAC';
+      case RouterBrand.zte:
+        return 'Local Network → WLAN → WLAN Advanced / Access Control → Blocklist → أضف الـ MAC';
+      case RouterBrand.tplink:
+        return 'Security / Wireless → Access Control / MAC Filtering → Deny / Block → أضف الـ MAC';
+      case RouterBrand.openwrt:
+        return 'تحكم مباشر عبر ubus JSON-RPC (أو LuCI → Network → Wireless → MAC-Filter)';
+      case RouterBrand.mikrotik:
+        return 'تحكم مباشر عبر RouterOS REST API (IP → Firewall / DHCP Leases)';
+      case RouterBrand.generic:
+        return 'افتح Wireless / Security → MAC Filter / Access Control → Blocklist وأضف الـ MAC';
+    }
+  }
+
+  bool get supportsDirectApi =>
+      this == RouterBrand.openwrt || this == RouterBrand.mikrotik;
 }
 
 enum NetworkProfile {

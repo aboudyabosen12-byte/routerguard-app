@@ -61,11 +61,41 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _probeResult = null;
     });
     final res = await RouterService.testConnection(widget.state.routerConfig);
+    if (res.reachable) {
+      await _saveConfig(
+        https: res.effectiveUseHttps,
+        brand: res.suggestedBrand ?? widget.state.routerConfig.brand,
+      );
+    }
     if (mounted) {
       setState(() {
         _probing = false;
         _probeResult = res;
       });
+    }
+  }
+
+  Future<void> _autoDetectGateway() async {
+    final info = await widget.state.refreshWifiInfo(updateGatewayIfDefault: true);
+    if (info.gatewayIp != null && info.gatewayIp!.isNotEmpty) {
+      _ipCtrl.text = info.gatewayIp!;
+      await _saveConfig();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'تم اكتشاف بوابة الراوتر: ${info.gatewayIp}${info.ssid != null ? ' (${info.ssid})' : ''}',
+            ),
+          ),
+        );
+      }
+      await _testConnection();
+    } else if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('تأكد من اتصالك بشبكة الواي فاي أولاً ثم أعد المحاولة.'),
+        ),
+      );
     }
   }
 
@@ -239,6 +269,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   helperText: state.localWifiIp != null
                       ? 'IP هاتفك الحالي: ${state.localWifiIp}'
                       : null,
+                  suffixIcon: IconButton(
+                    tooltip: 'اكتشاف عنوان الراوتر تلقائياً',
+                    onPressed: _probing ? null : _autoDetectGateway,
+                    icon: const Icon(Icons.my_location_rounded,
+                        color: AppColors.cyan),
+                  ),
                 ),
               ),
               const SizedBox(height: 10),
@@ -285,8 +321,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         if (context.mounted) {
                           Navigator.of(context).push(
                             MaterialPageRoute(
-                              builder: (_) =>
-                                  RouterWebViewScreen(config: state.routerConfig),
+                              builder: (_) => RouterWebViewScreen(
+                                config: state.routerConfig,
+                                state: state,
+                              ),
                             ),
                           );
                         }
@@ -431,12 +469,54 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       SharePlus.instance.share(
                         ShareParams(
                           text: backup,
-                          subject: 'RouterGuard Pro v2.0 Backup JSON',
+                          subject: 'RouterGuard Pro v3.0 Backup JSON',
                         ),
                       );
                     },
                     icon: const Icon(Icons.backup_rounded, size: 18),
-                    label: const Text('نسخ احتياطي (JSON)'),
+                    label: const Text('تصدير نسخة (JSON)'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      final ctrl = TextEditingController();
+                      showDialog<void>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: const Text('استعادة نسخة احتياطية'),
+                          content: TextField(
+                            controller: ctrl,
+                            maxLines: 6,
+                            decoration: const InputDecoration(
+                              hintText: 'الصق محتوى ملف الـ JSON هنا...',
+                            ),
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx),
+                              child: const Text('إلغاء'),
+                            ),
+                            FilledButton(
+                              onPressed: () async {
+                                final ok = await state.importBackupJson(ctrl.text);
+                                if (ctx.mounted) Navigator.pop(ctx);
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(ok
+                                          ? 'تم استعادة الإعدادات والأجهزة بنجاح ✓'
+                                          : 'صيغة ملف الـ JSON غير صالحة.'),
+                                    ),
+                                  );
+                                }
+                              },
+                              child: const Text('استعادة'),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.settings_backup_restore_rounded, size: 18),
+                    label: const Text('استعادة (JSON)'),
                   ),
                   TextButton.icon(
                     onPressed: () async {
@@ -499,7 +579,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                         SizedBox(height: 2),
                         Text(
-                          'راوتر جارد Pro • الإصدار 2.0.0',
+                          'راوتر جارد Pro • الإصدار 3.0.0',
                           style: TextStyle(color: Colors.white70, fontSize: 12),
                         ),
                         Text(

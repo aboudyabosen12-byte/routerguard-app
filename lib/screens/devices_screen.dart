@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/models.dart';
+import '../services/network_diag_service.dart';
 import '../services/wol_service.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
+import 'router_webview_screen.dart';
 
 enum _DeviceFilter { all, online, blocked, intruder, important }
 
@@ -115,15 +118,85 @@ class _DevicesScreenState extends State<DevicesScreen> {
 
         if (state.isScanning)
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: LinearProgressIndicator(
-                value: state.scanProgress,
-                minHeight: 4,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: LinearProgressIndicator(
+                    value: state.scanProgress,
+                    minHeight: 4,
+                  ),
+                ),
+                if (state.scanPhaseAr.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    state.scanPhaseAr,
+                    style: TextStyle(fontSize: 11, color: AppColors.cyan),
+                  ),
+                ],
+              ],
+            ),
+          ),
+
+        // Direct Import from Router Action Strip
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+          child: InkWell(
+            onTap: () async {
+              if (state.routerConfig.brand.supportsDirectApi) {
+                final res = await state.fetchClientsFromRouterApi();
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(res.messageAr)),
+                  );
+                }
+              } else {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => RouterWebViewScreen(
+                      config: state.routerConfig,
+                      state: state,
+                    ),
+                  ),
+                );
+              }
+            },
+            borderRadius: BorderRadius.circular(14),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: AppColors.cyan.withValues(alpha: 0.11),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: AppColors.cyan.withValues(alpha: 0.35),
+                ),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.router_rounded,
+                      color: AppColors.cyan, size: 19),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      state.routerConfig.brand.supportsDirectApi
+                          ? 'جلب كل الأجهزة مباشرة من ${state.routerConfig.brand.shortLabel} API'
+                          : 'لقراءة 100% من الأجهزة بالـ MAC: استيراد من صفحة الراوتر',
+                      style: const TextStyle(
+                        fontSize: 11.8,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.cyan,
+                      ),
+                    ),
+                  ),
+                  const Icon(Icons.arrow_back_ios_new_rounded,
+                      color: AppColors.cyan, size: 14),
+                ],
               ),
             ),
           ),
+        ),
 
         // Search
         Padding(
@@ -186,8 +259,48 @@ class _DevicesScreenState extends State<DevicesScreen> {
                     device: list[i],
                     onTap: () => _openControlSheet(context, list[i]),
                     onToggleBlock: (block) async {
-                      final res = await state.setDeviceBlocked(list[i].id, block);
-                      if (context.mounted) {
+                      final dev = list[i];
+                      final res = await state.setDeviceBlocked(dev.id, block);
+                      if (!context.mounted) return;
+                      if (state.routerConfig.liveMode && !res.appliedOnRouter && block) {
+                        await Clipboard.setData(ClipboardData(text: dev.mac));
+                        if (!context.mounted) return;
+                        showDialog<void>(
+                          context: context,
+                          builder: (dCtx) => AlertDialog(
+                            title: const Text('تطبيق الحظر على الراوتر'),
+                            content: Text(
+                              'راوتر ${state.routerConfig.brand.shortLabel} لا يسمح بقطع النت في الخلفية بدون جلسة دخول.\n\n'
+                              '✓ تم نسخ MAC الجهاز (${dev.mac}) تلقائياً.\n'
+                              'المسار: ${state.routerConfig.brand.macFilterPathAr}',
+                              style: const TextStyle(fontSize: 13, height: 1.5),
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(dCtx),
+                                child: const Text('لاحقاً'),
+                              ),
+                              FilledButton.icon(
+                                onPressed: () {
+                                  Navigator.pop(dCtx);
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => RouterWebViewScreen(
+                                        config: state.routerConfig,
+                                        state: state,
+                                        pendingDevice: dev,
+                                        pendingBlock: true,
+                                      ),
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(Icons.open_in_browser_rounded, size: 18),
+                                label: const Text('افتح صفحة الحظر'),
+                              ),
+                            ],
+                          ),
+                        );
+                      } else {
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(content: Text(res.messageAr)),
                         );
@@ -424,10 +537,16 @@ class _DeviceCard extends StatelessWidget {
               spacing: 6,
               runSpacing: 6,
               children: [
+                if (device.isBlocked && device.appliedOnRouter)
+                  _badge('محظور على الراوتر ✓', AppColors.red, Icons.verified_rounded),
+                if (device.isBlocked && !device.appliedOnRouter && device.source != 'demo')
+                  _badge('حظر محلي فقط (اضغط للتطبيق)', AppColors.amber, Icons.warning_amber_rounded),
                 if (device.isImportant)
                   _badge('مهم (محمي)', AppColors.emerald, Icons.star_rounded),
                 if (isIntruder)
                   _badge('جهاز غريب', AppColors.red, Icons.warning_rounded),
+                if (device.source == 'router')
+                  _badge('مستورد من الراوتر', AppColors.cyan, Icons.router_rounded),
                 if (device.source == 'lan')
                   _badge('فحص فعلي LAN', AppColors.cyan, Icons.radar_rounded),
                 if (device.speedLimitMbps != null)
@@ -839,6 +958,54 @@ class _DeviceControlSheetState extends State<_DeviceControlSheet> {
             label: const Text('حفظ التغييرات'),
           ),
           const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    final ms = await NetworkDiagService.measureHostLatencyMs(
+                      widget.device.ip,
+                    );
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            ms != null
+                                ? 'الجهاز ${widget.device.ip} متصل ويستجيب خلال $ms ms ✓'
+                                : 'لم يستجب ${widget.device.ip} لمنافذ الفحص الشائعة الآن.',
+                          ),
+                        ),
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.network_ping_rounded, size: 18),
+                  label: const Text('Ping الجهاز'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: widget.device.mac));
+                    Navigator.pop(context);
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => RouterWebViewScreen(
+                          config: widget.state.routerConfig,
+                          state: widget.state,
+                          pendingDevice: widget.device,
+                          pendingBlock: true,
+                        ),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.block_rounded, size: 18),
+                  label: const Text('حظر بالراوتر'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
           Row(
             children: [
               if (widget.device.category == DeviceCategory.pc ||

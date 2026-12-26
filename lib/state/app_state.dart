@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/models.dart';
 import '../services/lan_scanner_service.dart';
+import '../services/native_wifi_service.dart';
 import '../services/notification_service.dart';
 import '../services/router_service.dart';
 
@@ -16,6 +17,7 @@ class AppState extends ChangeNotifier {
   final Random _rng = Random();
   Timer? _ticker;
   int _tickCount = 0;
+  NativeTrafficSnapshot? _lastTraffic;
 
   bool initialized = false;
   ThemeMode themeMode = ThemeMode.dark;
@@ -39,8 +41,12 @@ class AppState extends ChangeNotifier {
 
   bool isScanning = false;
   double scanProgress = 0;
+  String scanPhaseAr = '';
   String? lastScanMessage;
   String? localWifiIp;
+  NativeWifiInfo wifiInfo = const NativeWifiInfo();
+  double phoneDownMbps = 0;
+  double phoneUpMbps = 0;
 
   int get onlineCount => devices.where((d) => d.isOnline && !d.isBlocked).length;
   int get blockedCount => devices.where((d) => d.isBlocked).length;
@@ -132,19 +138,26 @@ class AppState extends ChangeNotifier {
       _seedDemoData();
     }
     _seedInitialChart();
-    localWifiIp = await LanScannerService.detectLocalWifiIp();
-    if (localWifiIp != null && routerConfig.gatewayIp == '192.168.1.1') {
-      final gw = LanScannerService.suggestGateway(localWifiIp);
-      if (gw != null && gw != routerConfig.gatewayIp) {
-        routerConfig = routerConfig.copyWith(gatewayIp: gw);
-      }
-    }
+    await refreshWifiInfo(updateGatewayIfDefault: true);
+    _lastTraffic = await NativeWifiService.getTrafficStats();
 
     initialized = true;
     notifyListeners();
 
     _ticker?.cancel();
     _ticker = Timer.periodic(const Duration(milliseconds: 1600), (_) => _onTick());
+  }
+
+  Future<NativeWifiInfo> refreshWifiInfo({bool updateGatewayIfDefault = false}) async {
+    wifiInfo = await NativeWifiService.getNetworkInfo();
+    localWifiIp = wifiInfo.localIp ?? await LanScannerService.detectLocalWifiIp();
+    if (wifiInfo.gatewayIp != null &&
+        wifiInfo.gatewayIp!.isNotEmpty &&
+        (updateGatewayIfDefault || routerConfig.gatewayIp == '192.168.1.1')) {
+      routerConfig = routerConfig.copyWith(gatewayIp: wifiInfo.gatewayIp!);
+    }
+    notifyListeners();
+    return wifiInfo;
   }
 
   @override
@@ -320,21 +333,34 @@ class AppState extends ChangeNotifier {
       _checkQuotaThresholds();
     }
 
+    // Real Android TrafficStats delta for live mode (shows actual phone Mbps!)
+    var chartDown = totalDownMbps;
+    var chartUp = totalUpMbps;
+    if (routerConfig.liveMode) {
+      _sampleRealTrafficAsync();
+      chartDown = phoneDownMbps;
+      chartUp = phoneUpMbps;
+    }
+
     history.add(BandwidthSample(
       time: now,
-      downMbps: double.parse(totalDownMbps.toStringAsFixed(2)),
-      upMbps: double.parse(totalUpMbps.toStringAsFixed(2)),
+      downMbps: double.parse(chartDown.toStringAsFixed(2)),
+      upMbps: double.parse(chartUp.toStringAsFixed(2)),
     ));
     if (history.length > 36) {
       history.removeAt(0);
+    }
+
+    if (_tickCount % 6 == 0) {
+      _refreshWifiSilent();
     }
 
     // Update persistent live monitor notification every ~4.8s
     if (_tickCount % 3 == 0 && liveNotificationEnabled) {
       NotificationService.instance.updateLiveMonitorNotification(
         enabled: true,
-        downMbps: totalDownMbps,
-        upMbps: totalUpMbps,
+        downMbps: chartDown,
+        upMbps: chartUp,
         onlineCount: onlineCount,
         blockedCount: blockedCount,
         lockdownActive: lockdownMode,
@@ -346,9 +372,35 @@ class AppState extends ChangeNotifier {
       _saveToStorage();
     }
 
-    if (changed || !routerConfig.liveMode) {
+    if (changed || !routerConfig.liveMode || routerConfig.liveMode) {
       notifyListeners();
     }
+  }
+
+  Future<void> _sampleRealTrafficAsync() async {
+    final snap = await NativeWifiService.getTrafficStats();
+    if (snap == null) return;
+    final prev = _lastTraffic;
+    _lastTraffic = snap;
+    if (prev == null) return;
+    final dtSec = (snap.timestampMs - prev.timestampMs) / 1000.0;
+    if (dtSec <= 0.2) return;
+    final dRx = snap.rxBytes - prev.rxBytes;
+    final dTx = snap.txBytes - prev.txBytes;
+    if (dRx >= 0 && dTx >= 0) {
+      phoneDownMbps = double.parse(((dRx * 8) / (dtSec * 1000000.0)).clamp(0, 999).toStringAsFixed(2));
+      phoneUpMbps = double.parse(((dTx * 8) / (dtSec * 1000000.0)).clamp(0, 999).toStringAsFixed(2));
+      final deltaGb = (dRx + dTx) / (1024 * 1024 * 1024);
+      if (deltaGb > 0 && deltaGb < 0.5) {
+        quota = quota.copyWith(usedGb: (quota.usedGb + deltaGb).clamp(0, quota.totalGb));
+      }
+    }
+  }
+
+  Future<void> _refreshWifiSilent() async {
+    final info = await NativeWifiService.getNetworkInfo();
+    wifiInfo = info;
+    if (info.localIp != null) localWifiIp = info.localIp;
   }
 
   void _checkQuotaThresholds() {
@@ -486,8 +538,23 @@ class AppState extends ChangeNotifier {
       );
     }
     final dev = devices[idx];
-    final updated = dev.copyWith(
+    var result = RouterActionResult(
+      ok: true,
+      appliedOnRouter: false,
+      needsWebViewHelper: routerConfig.liveMode,
+      messageAr: blocked
+          ? 'تم حظر "${dev.name}" في الوضع التجريبي.'
+          : 'تم السماح لـ "${dev.name}" في الوضع التجريبي.',
+    );
+
+    if (routerConfig.liveMode) {
+      result = await RouterService.adapterFor(routerConfig.brand)
+          .setDeviceBlocked(routerConfig, dev, blocked);
+    }
+
+    devices[idx] = dev.copyWith(
       isBlocked: blocked,
+      appliedOnRouter: blocked ? result.appliedOnRouter : false,
       isIntruder: blocked ? dev.isIntruder : false,
       blockedByLockdown: false,
       blockedByQuota: blocked ? dev.blockedByQuota : false,
@@ -495,30 +562,88 @@ class AppState extends ChangeNotifier {
       downMbps: blocked ? 0 : dev.downMbps,
       upMbps: blocked ? 0 : dev.upMbps,
     );
-    devices[idx] = updated;
 
     _addLog(
       LogCategory.device,
-      blocked ? 'حظر جهاز: ${dev.name}' : 'السماح لجهاز: ${dev.name}',
+      blocked
+          ? 'حظر جهاز: ${dev.name}${result.appliedOnRouter ? ' (على الراوتر ✓)' : (routerConfig.liveMode ? ' (محلي فقط)' : '')}'
+          : 'السماح لجهاز: ${dev.name}',
       reason ?? 'IP: ${dev.ip} • MAC: ${dev.mac}',
     );
-
-    RouterActionResult result = RouterActionResult(
-      ok: true,
-      appliedOnRouter: false,
-      messageAr: blocked
-          ? 'تم حظر "${dev.name}" بنجاح${routerConfig.liveMode ? ' (افتح لوحة الراوتر لتثبيت MAC Filter)' : ' (وضع تجريبي)'}.'
-          : 'تم السماح لـ "${dev.name}" بالاتصال بالإنترنت.',
-    );
-
-    if (routerConfig.liveMode) {
-      result = await RouterService.adapterFor(routerConfig.brand)
-          .setDeviceBlocked(routerConfig, updated, blocked);
-    }
 
     notifyListeners();
     await _saveToStorage();
     return result;
+  }
+
+  Future<void> confirmRouterBlockApplied(String deviceId, bool blocked) async {
+    final idx = devices.indexWhere((d) => d.id == deviceId);
+    if (idx == -1) return;
+    final dev = devices[idx];
+    devices[idx] = dev.copyWith(
+      isBlocked: blocked,
+      appliedOnRouter: blocked,
+      downMbps: blocked ? 0 : dev.downMbps,
+      upMbps: blocked ? 0 : dev.upMbps,
+    );
+    _addLog(
+      LogCategory.router,
+      blocked
+          ? 'تأكيد حظر "${dev.name}" على الراوتر ✓'
+          : 'تأكيد رفع حظر "${dev.name}" من الراوتر ✓',
+      'MAC: ${dev.mac} • IP: ${dev.ip}',
+    );
+    notifyListeners();
+    await _saveToStorage();
+  }
+
+  Future<void> mergeImportedRouterDevices(List<NetworkDevice> imported) async {
+    final byMac = <String, NetworkDevice>{};
+    for (final d in devices) {
+      if (d.source != 'demo' || !routerConfig.liveMode) {
+        final key = d.mac.contains(':') ? d.mac.toUpperCase() : d.ip;
+        byMac[key] = d;
+      }
+    }
+    for (final imp in imported) {
+      final key = imp.mac.contains(':') ? imp.mac.toUpperCase() : imp.ip;
+      final existing = byMac[key];
+      if (existing != null) {
+        byMac[key] = existing.copyWith(
+          ip: imp.ip,
+          mac: imp.mac,
+          isOnline: true,
+          lastSeen: DateTime.now(),
+          source: 'router',
+          name: existing.source == 'demo' ? imp.name : existing.name,
+        );
+      } else {
+        byMac[key] = imp;
+      }
+    }
+    devices = byMac.values.toList()
+      ..sort((a, b) {
+        final la = int.tryParse(a.ip.split('.').last) ?? 999;
+        final lb = int.tryParse(b.ip.split('.').last) ?? 999;
+        return la.compareTo(lb);
+      });
+    routerConfig = routerConfig.copyWith(liveMode: true);
+    _addLog(
+      LogCategory.router,
+      'استيراد الأجهزة من الراوتر',
+      'تم استيراد ${imported.length} جهاز بالـ MAC والاسم الحقيقي.',
+    );
+    notifyListeners();
+    await _saveToStorage();
+  }
+
+  Future<RouterClientFetchResult> fetchClientsFromRouterApi() async {
+    final res = await RouterService.adapterFor(routerConfig.brand)
+        .fetchClients(routerConfig);
+    if (res.ok && res.devices.isNotEmpty) {
+      await mergeImportedRouterDevices(res.devices);
+    }
+    return res;
   }
 
   Future<void> allowIntruder(String deviceId) async {
@@ -529,6 +654,7 @@ class AppState extends ChangeNotifier {
       isIntruder: false,
       isTrusted: true,
       isBlocked: false,
+      appliedOnRouter: false,
       blockedByLockdown: false,
     );
     _addLog(
@@ -608,29 +734,43 @@ class AppState extends ChangeNotifier {
 
   Future<LanScanResult> runRealLanScan() async {
     isScanning = true;
-    scanProgress = 0.02;
+    scanProgress = 0.03;
+    scanPhaseAr = 'جاري بدء الفحص...';
     notifyListeners();
 
     final res = await LanScannerService.scanSubnet(
       overrideGateway: routerConfig.gatewayIp,
-      onProgress: (p) {
+      onProgress: (p, phase) {
         scanProgress = p;
+        scanPhaseAr = phase;
         notifyListeners();
       },
     );
 
     localWifiIp = res.localIp ?? localWifiIp;
+    if (res.gatewayIp != null && res.gatewayIp!.isNotEmpty) {
+      routerConfig = routerConfig.copyWith(gatewayIp: res.gatewayIp!);
+    }
+    await _refreshWifiSilent();
     lastScanMessage = res.messageAr;
     isScanning = false;
     scanProgress = 1;
+    scanPhaseAr = '';
 
     if (res.devices.isNotEmpty) {
-      // Merge discovered real devices with existing user metadata
-      final byIp = <String, NetworkDevice>{for (final d in devices) d.ip: d};
+      final byIp = <String, NetworkDevice>{
+        for (final d in devices)
+          if (!routerConfig.liveMode || d.source != 'demo') d.ip: d,
+      };
       for (final found in res.devices) {
         final existing = byIp[found.ip];
-        if (existing != null && existing.source == 'lan') {
-          byIp[found.ip] = existing.copyWith(isOnline: true, lastSeen: DateTime.now());
+        if (existing != null && (existing.source == 'lan' || existing.source == 'router')) {
+          final betterMac = found.mac.contains(':') && !existing.mac.contains(':');
+          byIp[found.ip] = existing.copyWith(
+            isOnline: true,
+            lastSeen: DateTime.now(),
+            mac: betterMac ? found.mac : existing.mac,
+          );
         } else if (existing == null) {
           byIp[found.ip] = found;
           if (found.isIntruder && intruderAlertsEnabled) {
@@ -643,13 +783,15 @@ class AppState extends ChangeNotifier {
           }
         }
       }
-      if (routerConfig.liveMode) {
-        devices = byIp.values.where((d) => d.source == 'lan').toList();
-      } else {
-        // Keep demo devices too if user just tested scan while in demo mode
-        devices = byIp.values.toList();
-      }
-      _addLog(LogCategory.router, 'فحص الشبكة المحلية', res.messageAr);
+      devices = byIp.values.toList()
+        ..sort((a, b) {
+          if (a.ip == res.gatewayIp) return -1;
+          if (b.ip == res.gatewayIp) return 1;
+          final la = int.tryParse(a.ip.split('.').last) ?? 999;
+          final lb = int.tryParse(b.ip.split('.').last) ?? 999;
+          return la.compareTo(lb);
+        });
+      _addLog(LogCategory.router, 'فحص الشبكة متعددة الطبقات', res.messageAr);
     }
 
     notifyListeners();
@@ -896,6 +1038,52 @@ class AppState extends ChangeNotifier {
       'routerConfig': routerConfig.copyWith(password: '').toJson(),
     };
     return const JsonEncoder.withIndent('  ').convert(data);
+  }
+
+  Future<bool> importBackupJson(String jsonStr) async {
+    try {
+      final j = jsonDecode(jsonStr) as Map<String, dynamic>;
+      if (j['quota'] is Map<String, dynamic>) {
+        quota = QuotaPlan.fromJson(j['quota'] as Map<String, dynamic>);
+      }
+      if (j['devices'] is List) {
+        devices = (j['devices'] as List)
+            .whereType<Map<String, dynamic>>()
+            .map(NetworkDevice.fromJson)
+            .toList();
+      }
+      if (j['lineStats'] is Map<String, dynamic>) {
+        lineStats = LineStats.fromJson(j['lineStats'] as Map<String, dynamic>);
+      }
+      if (j['guestWifi'] is Map<String, dynamic>) {
+        guestWifi =
+            GuestWifiConfig.fromJson(j['guestWifi'] as Map<String, dynamic>);
+      }
+      if (j['weeklyDailyGb'] is List) {
+        weeklyDailyGb = (j['weeklyDailyGb'] as List)
+            .map((e) => (e as num).toDouble())
+            .toList();
+      }
+      if (j['routerConfig'] is Map<String, dynamic>) {
+        final prevPass = routerConfig.password;
+        routerConfig = RouterConnectionConfig.fromJson(
+          j['routerConfig'] as Map<String, dynamic>,
+        );
+        if (routerConfig.password.isEmpty && prevPass.isNotEmpty) {
+          routerConfig = routerConfig.copyWith(password: prevPass);
+        }
+      }
+      _addLog(
+        LogCategory.router,
+        'استعادة نسخة احتياطية',
+        'تم استعادة ${devices.length} جهاز وإعدادات الباقة بنجاح.',
+      );
+      notifyListeners();
+      await _saveToStorage();
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> clearLogs() async {

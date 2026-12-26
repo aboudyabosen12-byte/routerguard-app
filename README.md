@@ -1,14 +1,14 @@
-# راوتر جارد Pro v2.0.0 (RouterGuard Pro)
+# راوتر جارد Pro v3.0.0 (RouterGuard Pro)
 
 تطبيق أندرويد احترافي (Flutter / Arabic RTL) لإدارة ومراقبة الشبكة المنزلية وشبكة الاستوديو، وتشخيص خط التليفون، ومراقبة الباقة الشهرية.
 
 **المطور:** عبده هانى — `01003454792`
 
-## ⬇️ تحميل ملف APK جاهز للأندرويد
-**[تحميل RouterGuard-Pro-v2.0.0-AbdoHany.apk (65.6 MB)](https://github.com/aboudyabosen12-byte/routerguard-app/raw/apk/RouterGuard-Pro-v2.0.0-AbdoHany.apk)**
+## ⬇️ تحميل ملف APK جاهز للأندرويد (v3.0.0)
+**[تحميل RouterGuard-Pro-v3.0.0-AbdoHany.apk (66.1 MB)](https://github.com/aboudyabosen12-byte/routerguard-app/raw/apk/RouterGuard-Pro-v3.0.0-AbdoHany.apk)**
 
 - يعمل على Android 7.0 فما فوق (نسخة شاملة Universal).
-- SHA-256: `443ac2cfee07cb8bb7e0d429964f08f70bd3bc80d91d36c61424cbe41d23f718`
+- إصلاحات رئيسية في **v3.0.0**: كشف بوابة الراوتر والإشارة والسرعة عبر Android Native `LinkProperties`، دعم **SSL Self-Signed + HTTP/HTTPS fallback + وضع الكمبيوتر** في لوحة الراوتر، **استيراد 100% من الأجهزة وبيانات الخط (SNR)** مباشرة من صفحة الراوتر، فحص شبكة متعدد الطبقات (**ICMP Ping + ARP + SSDP/UPnP + NetBIOS + TCP**)، ودعم API مباشر لـ **OpenWrt (ubus)** و **MikroTik REST**، مع توجيه واضح وتأكيد حقيقي لحظر MAC على راوترات `WE / ZTE / Huawei / TP-Link`.
 
 ---
 

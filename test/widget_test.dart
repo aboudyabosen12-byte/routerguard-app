@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:routerguard_app/models/models.dart';
+import 'package:routerguard_app/services/lan_scanner_service.dart';
 import 'package:routerguard_app/services/network_diag_service.dart';
 
 void main() {
@@ -76,5 +77,38 @@ void main() {
       NetworkDiagService.dnsPresets.any((d) => d.primary == '8.8.8.8'),
       isTrue,
     );
+  });
+
+  test('LanScannerService validates RFC1918 private LAN IPs strictly', () {
+    expect(LanScannerService.isPrivateIpv4('192.168.1.1'), isTrue);
+    expect(LanScannerService.isPrivateIpv4('10.0.0.1'), isTrue);
+    expect(LanScannerService.isPrivateIpv4('172.16.5.10'), isTrue);
+    expect(LanScannerService.isPrivateIpv4('8.8.8.8'), isFalse);
+    expect(LanScannerService.isPrivateIpv4('1.1.1.1'), isFalse);
+  });
+
+  test('RouterBrand flags OpenWrt and MikroTik as direct API supported', () {
+    expect(RouterBrand.openwrt.supportsDirectApi, isTrue);
+    expect(RouterBrand.mikrotik.supportsDirectApi, isTrue);
+    expect(RouterBrand.zte.supportsDirectApi, isFalse);
+    expect(RouterBrand.huawei.macFilterPathAr, contains('WLAN Filtering'));
+  });
+
+  test('NetworkDevice persists appliedOnRouter flag in JSON', () {
+    final dev = NetworkDevice(
+      id: 'd1',
+      name: 'TV',
+      vendor: 'LG',
+      ip: '192.168.1.20',
+      mac: '78:02:F8:11:22:33',
+      category: DeviceCategory.tv,
+      isBlocked: true,
+      appliedOnRouter: true,
+      lastSeen: DateTime(2026, 12, 26),
+      source: 'router',
+    );
+    final decoded = NetworkDevice.fromJson(dev.toJson());
+    expect(decoded.appliedOnRouter, isTrue);
+    expect(decoded.source, 'router');
   });
 }

@@ -129,7 +129,71 @@ class DashboardScreen extends StatelessWidget {
           ],
         ),
 
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
+
+        // Live Wi-Fi Connection Status Card (real native Android LinkProperties)
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          decoration: BoxDecoration(
+            color: AppColors.cardBg(context),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: state.wifiInfo.isWifi
+                  ? AppColors.emerald.withValues(alpha: 0.35)
+                  : AppColors.amber.withValues(alpha: 0.5),
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                state.wifiInfo.isWifi
+                    ? Icons.wifi_rounded
+                    : Icons.wifi_off_rounded,
+                color: state.wifiInfo.isWifi ? AppColors.emerald : AppColors.amber,
+                size: 22,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      state.wifiInfo.isWifi
+                          ? '${state.wifiInfo.ssid ?? 'شبكة واي فاي متصلة'} • ${state.wifiInfo.bandLabel}${state.wifiInfo.linkSpeedMbps != null ? ' (${state.wifiInfo.linkSpeedMbps} Mbps)' : ''}'
+                          : 'غير متصل بشبكة واي فاي محلية',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      state.wifiInfo.isWifi
+                          ? 'البوابة: ${state.routerConfig.gatewayIp} • هاتفك: ${state.wifiInfo.localIp ?? '-'}'
+                              '${state.wifiInfo.rssiDbm != null ? ' • إشارة: ${state.wifiInfo.rssiDbm} dBm' : ''}'
+                          : 'اتصل بالواي فاي للتحكم في الراوتر واكتشاف الأجهزة',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.muted(context),
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                onPressed: () => state.refreshWifiInfo(updateGatewayIfDefault: true),
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                tooltip: 'تحديث بيانات الواي فاي',
+                visualDensity: VisualDensity.compact,
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 12),
 
         // Intruder Alert Strip
         if (state.intruders.isNotEmpty) ...[
@@ -138,14 +202,27 @@ class DashboardScreen extends StatelessWidget {
             extraCount: state.intruders.length - 1,
             onAllow: () => state.allowIntruder(state.intruders.first.id),
             onBlock: () async {
+              final dev = state.intruders.first;
               final res = await state.setDeviceBlocked(
-                state.intruders.first.id,
+                dev.id,
                 true,
                 reason: 'حظر فوري من تنبيه الأجهزة الغريبة',
               );
               if (context.mounted) {
                 ScaffoldMessenger.of(context)
                     .showSnackBar(SnackBar(content: Text(res.messageAr)));
+                if (state.routerConfig.liveMode && !res.appliedOnRouter) {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => RouterWebViewScreen(
+                        config: state.routerConfig,
+                        state: state,
+                        pendingDevice: dev,
+                        pendingBlock: true,
+                      ),
+                    ),
+                  );
+                }
               }
             },
           ),
@@ -446,12 +523,14 @@ class DashboardScreen extends StatelessWidget {
                     ),
                   ),
                   _SpeedPill(
-                    label: '↓ ${state.totalDownMbps.toStringAsFixed(1)}',
+                    label:
+                        '↓ ${(state.routerConfig.liveMode ? state.phoneDownMbps : state.totalDownMbps).toStringAsFixed(1)}',
                     color: AppColors.cyan,
                   ),
                   const SizedBox(width: 6),
                   _SpeedPill(
-                    label: '↑ ${state.totalUpMbps.toStringAsFixed(1)}',
+                    label:
+                        '↑ ${(state.routerConfig.liveMode ? state.phoneUpMbps : state.totalUpMbps).toStringAsFixed(1)}',
                     color: AppColors.violet,
                   ),
                 ],
@@ -683,8 +762,10 @@ class DashboardScreen extends StatelessWidget {
               color: AppColors.cyan,
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(
-                  builder: (_) =>
-                      RouterWebViewScreen(config: state.routerConfig),
+                  builder: (_) => RouterWebViewScreen(
+                    config: state.routerConfig,
+                    state: state,
+                  ),
                 ),
               ),
             ),
